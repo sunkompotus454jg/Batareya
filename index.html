@@ -52,6 +52,10 @@ pre{font-size:13px;max-height:220px;overflow:auto;margin:12px 0 0;white-space:pr
 summary{min-height:44px;cursor:pointer;font-weight:600;display:flex;align-items:center}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.set label.f{color:var(--ink);font-size:16px;display:grid;grid-template-columns:1fr 104px 34px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.set label.f input{min-height:44px;text-align:right}.set input:disabled{border-color:transparent!important;background:none!important;color:inherit;opacity:1;font-weight:650;-webkit-text-fill-color:currentColor}
+.set input.ch{border-color:var(--go)!important}.set .er{color:var(--bad);font-size:14px;margin:0 0 6px;border:0;padding:0;display:block}
+#act{margin-top:16px}#al{margin:0 0 14px;padding-left:20px}
 </style>
 </head>
 <body>
@@ -87,8 +91,11 @@ summary{min-height:44px;cursor:pointer;font-weight:600;display:flex;align-items:
     <p class="note">Работает, пока страница открыта и экран включён. Это сигнал для тебя, защиту самой платы он не меняет.</p>
   </section>
   <section class="soft"><h2>Настройки защиты платы</h2>
-    <p>Только просмотр. Приложение ничего в них не записывает.</p>
-    <button class="main" id="rd">Прочитать настройки</button><div class="set" id="set" style="margin-top:16px"></div>
+    <div class="row"><button class="main" id="rd">Прочитать настройки</button><button id="ed" hidden>Изменить</button></div>
+    <p class="note" id="setmsg" role="status"></p>
+    <form id="sf" novalidate><div class="set" id="set"></div>
+    <div id="act" hidden><p class="note">Меняй только то, в чём уверен. Рамки рассчитаны на LiFePO4, ток нельзя поднять выше исходного.</p><div class="row"><button class="danger" id="wr">Проверить и записать</button><button type="button" id="cn">Отменить правки</button></div></div></form>
+    <div class="row" id="bk" style="margin-top:14px" hidden><button id="bf">Скачать копию исходных настроек</button><button id="br">Подставить исходные</button></div>
   </section>
 </main>
 <footer><details><summary>Журнал обмена с платой</summary><p class="note">Пригодится, если что-то не работает. Пароль сюда не попадает.</p><button id="cp">Скопировать журнал</button><pre id="log"></pre></details></footer>
@@ -99,7 +106,7 @@ summary{min-height:44px;cursor:pointer;font-weight:600;display:flex;align-items:
   <p class="note" style="margin:8px 0">Адрес ищи в списке устройств JBD BMS или в бесплатном nRF Connect.</p>
   <label class="ck"><input type="checkbox" id="rem"> Запомнить пароль на этом телефоне</label>
   <div class="row"><button class="main" value="ok" id="authok">Войти</button><button value="" formnovalidate>Отмена</button></div></form></dialog>
-<dialog id="ask"><form method="dialog"><h2 id="aq"></h2><p id="at"></p><div class="row"><button class="danger" value="ok" id="ay"></button><button value="" autofocus>Отмена</button></div></form></dialog>
+<dialog id="ask"><form method="dialog"><h2 id="aq"></h2><p id="at"></p><ul id="al" hidden></ul><div class="row"><button class="danger" value="ok" id="ay"></button><button value="" autofocus>Отмена</button></div></form></dialog>
 
 <script src="jbd.js"></script>
 <script>
@@ -145,7 +152,7 @@ $('go').onclick=async()=>{
   try{await open();begin(dev.name||'Батарея')}catch(e){quit=true;dev.gatt.disconnect();say(e.name==='NotFoundError'?'У этого устройства нет службы JBD. Выбери другое.':e.message)}
   $('go').disabled=false;
 };
-function begin(name){hist=[];last=null;fails=0;active='';$('set').innerHTML='';$('name').textContent=name;$('start').hidden=true;$('off').hidden=false;say(demo?'Это пример с выдуманными данными, батарея не подключена.':'');lock();loop(++run);
+function begin(name){hist=[];last=null;fails=0;active='';orig=null;resetParams();$('name').textContent=name;$('start').hidden=true;$('off').hidden=false;say(demo?'Это пример с выдуманными данными, батарея не подключена.':'');lock();loop(++run);
   bms.model().then(m=>{if(m&&run)$('name').textContent=name+(m!==name?' · '+m:'')}).catch(()=>{})}
 async function lock(){try{wake=await navigator.wakeLock.request('screen')}catch{}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&run)lock()});
@@ -206,7 +213,7 @@ $('csv').onclick=()=>{const p=n=>String(n).padStart(2,'0'),f=t=>{const d=new Dat
   const rows=['время;мощность_Вт;заряд_%;напряжение_В;ток_А;макс_ячейка_В;мин_ячейка_В',...hist.map(h=>[f(h[0]),h[1].toFixed(1),h[2],h[3].toFixed(2),h[4].toFixed(2),h[5].toFixed(3),h[6].toFixed(3)].join(';').replace(/\./g,','))];
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.join('\r\n')],{type:'text/csv'}));a.download='batareya.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
 
-const confirmBox=(q,t,y)=>new Promise(r=>{const d=$('ask');$('aq').textContent=q;$('at').textContent=t;$('ay').textContent=y;d.returnValue='';d.onclose=()=>r(d.returnValue==='ok');d.showModal()});
+const confirmBox=(q,t,y,list=[])=>new Promise(r=>{const d=$('ask');$('al').hidden=!list.length;$('al').innerHTML=list.map(x=>'<li>'+esc(x)+'</li>').join('');$('aq').textContent=q;$('at').textContent=t;$('ay').textContent=y;d.returnValue='';d.onclose=()=>r(d.returnValue==='ok');d.showModal()});
 async function toggle(k){
   const on=!last[k],c=k==='chg';
   const text=on?(last.errors.some(e=>!e.includes('вручную'))?'Сейчас сработала защита платы. Сначала разберись с причиной: включение может не пройти.':'Плата снова разрешит '+(c?'заряд.':'питать нагрузку.'))
@@ -218,16 +225,58 @@ async function toggle(k){
   $('cb').disabled=$('db').disabled=false;
 }
 $('cb').onclick=()=>toggle('chg');$('db').onclick=()=>toggle('dsg');
-$('rd').onclick=async()=>{$('rd').disabled=true;$('rd').textContent='Читаю…';
-  try{const r=JBD.formatParams(await bms.params(secret?.pw));$('set').innerHTML=r?r.map(g=>`<div><h3>${esc(g[0])}</h3>${g[1].map(x=>`<p><span>${esc(x[0])}</span><b>${esc(x[1])}</b></p>`).join('')}</div>`).join(''):'<p>Плата не отдала настройки. Это не значит, что в ней нули.</p>'}
-  catch(e){$('set').innerHTML='<p>'+esc(e.message)+'. Скопируй журнал внизу страницы, по нему видно причину.</p>'}
-  $('rd').disabled=false;$('rd').textContent='Прочитать настройки'};
+let raw=null,orig=null,devKey='';
+const num=x=>String(+x).replace('.',',');
+const F=id=>$('p_'+id),usable=JBD.FIELDS;
+function render(edit){
+  const v=JBD.values(raw),ok=JBD.plausible(raw,last.count);
+  $('set').innerHTML=JBD.GROUPS.map(([g,fs])=>`<div><h3>${g}</h3>${fs.map(x=>v[x.id]===undefined?`<p><span>${x.name}</span><b>—</b></p>`:`<label class="f" for="p_${x.id}"><span>${x.name}</span><input id="p_${x.id}" type="number" inputmode="decimal" step="any" value="${v[x.id]}"${edit?'':' disabled'}><span>${x.unit}</span></label><p class="er" id="e_${x.id}" hidden></p>`).join('')}${g==='Балансировка'&&raw[JBD.FUNC]!==undefined?JBD.FLAGS.map(([b,n])=>`<label class="ck"><input type="checkbox" id="b_${b}"${raw[JBD.FUNC]>>b&1?' checked':''}${edit?'':' disabled'}> ${n}</label>`).join(''):''}</div>`).join('');
+  $('act').hidden=!edit;$('ed').hidden=edit||!ok;$('bk').hidden=!edit;
+  if(!edit)$('setmsg').textContent=ok?'Прочитано. Сверь эти числа с паспортом батареи, прежде чем что-то менять.':'Часть чисел не похожа на настройки твоей батареи, поэтому изменение закрыто. Пришли журнал внизу страницы.';
+  for(const x of usable){const e=F(x.id);if(e)e.oninput=()=>{e.classList.toggle('ch',e.valueAsNumber!==v[x.id]);$('e_'+x.id).hidden=true}}
+}
+function resetParams(){raw=null;$('set').innerHTML='';$('setmsg').textContent='';for(const i of['ed','act','bk'])$(i).hidden=true}
+async function readParams(){
+  const p=await bms.params(secret?.pw);
+  if(JBD.empty(p)){resetParams();$('setmsg').textContent='Плата не отдала настройки. Это не значит, что в ней нули. Скопируй журнал внизу страницы, по нему видно причину.';return false}
+  raw=p;devKey='orig.'+(demo?'demo':dev.id||dev.name);orig=demo?orig||p:store.get(devKey,null);
+  if(!orig){orig=p;if(JBD.plausible(p,last.count))store.set(devKey,p)}
+  render(false);return true;
+}
+const busy=on=>{for(const i of['rd','ed','wr','cn','bf','br','cb','db'])$(i).disabled=on};
+$('rd').onclick=async()=>{busy(true);$('setmsg').textContent='Читаю, это займёт несколько секунд…';
+  try{await readParams()}catch(e){resetParams();$('setmsg').textContent=e.message+'. Скопируй журнал внизу страницы, по нему видно причину.'}busy(false)};
+$('ed').onclick=()=>{render(true);$('setmsg').textContent='Правки ещё не в плате. Сначала скачай копию исходных настроек.'};
+$('cn').onclick=()=>render(false);
+$('br').onclick=()=>{const o=JBD.values(orig);for(const x of usable)if(F(x.id)&&o[x.id]!==undefined){F(x.id).value=o[x.id];F(x.id).oninput()}for(const[b]of JBD.FLAGS)if($('b_'+b)&&orig[JBD.FUNC]!==undefined)$('b_'+b).checked=!!(orig[JBD.FUNC]>>b&1);$('setmsg').textContent='Исходные значения подставлены. Чтобы вернуть их в плату, нажми «Проверить и записать».'};
+$('bf').onclick=()=>{const o=JBD.values(orig),t=['Исходные настройки платы: '+$('name').textContent,'Сохранено: '+new Date().toLocaleString('ru'),''];
+  for(const[g,fs]of JBD.GROUPS){t.push(g);for(const x of fs)t.push('  '+x.name+': '+(o[x.id]===undefined?'нет данных':num(o[x.id])+' '+x.unit))}
+  t.push('','Регистры: '+JSON.stringify(orig));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t.join('\r\n')],{type:'text/plain'}));a.download='nastroyki-bms.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
+$('sf').onsubmit=async ev=>{
+  ev.preventDefault();if($('act').hidden)return;
+  const vals={};for(const x of usable)if(F(x.id))vals[x.id]=F(x.id).valueAsNumber;
+  let fn=raw[JBD.FUNC];for(const[b]of JBD.FLAGS)if($('b_'+b))fn=$('b_'+b).checked?fn|1<<b:fn&~(1<<b);
+  const{errors,changes}=JBD.plan(raw,orig,vals,fn,last.count);
+  for(const x of usable)if($('e_'+x.id)){$('e_'+x.id).textContent=errors[x.id]||'';$('e_'+x.id).hidden=!errors[x.id]}
+  const bad=Object.keys(errors);if(bad.length){$('setmsg').textContent='Исправь отмеченные поля. В плату ничего не записано.';F(bad[0]).focus();return}
+  const regs=Object.keys(changes).map(Number);if(!regs.length){$('setmsg').textContent='Ничего не изменилось, записывать нечего.';$('setmsg').scrollIntoView({block:'center'});return}
+  const was=JBD.values(raw),now=JBD.values({...raw,...changes}),list=JBD.GROUPS.flatMap(([g,fs])=>fs.filter(x=>changes[x.r]!==undefined).map(x=>`${g}, ${x.name.toLowerCase()}: ${num(was[x.id])}\u00a0→\u00a0${num(now[x.id])}\u00a0${x.unit}`));
+  if(changes[JBD.FUNC]!==undefined)for(const[b,n]of JBD.FLAGS)if((changes[JBD.FUNC]^raw[JBD.FUNC])>>b&1)list.push(n+': '+(changes[JBD.FUNC]>>b&1?'да':'нет'));
+  const hit=JBD.immediate(changes,raw,last);
+  const warn=(hit.includes('dsg')?'ВНИМАНИЕ: батарея сразу отключит нагрузку, дом обесточится! ':'')+(hit.includes('chg')?'Внимание: заряд сразу остановится. ':'')+'Не закрывай страницу до конца записи. Счётчики срабатываний защиты в плате обнулятся.';
+  if(!await confirmBox('Записать в плату?',warn,'Записать',list))return;
+  busy(true);$('setmsg').textContent='Записываю и проверяю…';$('setmsg').scrollIntoView({block:'center'});
+  try{await bms.saveParams(changes,raw,secret?.pw);await readParams();$('setmsg').textContent='Записано и проверено: плата вернула новые значения.'}
+  catch(e){let t=e.unsure?'Запись отправлена, но проверить её не удалось. Прочитай настройки ещё раз.':e.rolledBack?'Не записано: '+e.message+'. Прежние значения на месте.':'Запись прервалась: '+e.message+'. Прочитай настройки ещё раз и сверь их.';
+    try{await readParams()}catch{resetParams()}$('setmsg').textContent=t}
+  busy(false);$('setmsg').scrollIntoView({block:'center'});
+};
 
 $('demo').onclick=()=>{ // выдуманная плата, отвечает настоящими кадрами
-  demo=true;quit=false;let fac=0,off=0,t=0;const P={0x24:3650,0x25:3500,0x26:2700,0x27:3000,0x20:5760,0x21:5520,0x22:4400,0x23:4800,0x28:10000,0x29:55536,0x18:3331,0x1a:2731,0x1c:3381,0x1e:2531,0x2a:3400,0x2b:15,0x10:10000,0x11:10000,0x2f:16,0x2d:12};
+  demo=true;quit=false;let fac=0,off=0,t=0;const P={0x24:3650,0x25:3500,0x26:2700,0x27:3000,0x20:5760,0x21:5520,0x22:4400,0x23:4800,0x28:10000,0x29:55536,0x18:3331,0x1a:2731,0x1c:3381,0x1e:2531,0x19:3231,0x1b:2781,0x1d:3281,0x1f:2581,0x2a:3400,0x2b:15,0x10:10000,0x11:10000,0x2f:16,0x2d:12};
   const w=x=>[x>>8&255,x&255];
   bms=new JBD.Bms(f=>{const op=f[1],r=f[2];let d=[],st=0;t++;
-    if(op===0x5a){if(r===0)fac=1;if(r===1)fac=0;if(r===0xe1)off=f[5]}
+    if(op===0x5a){if(r===0)fac=1;if(r===1)fac=0;if(r===0xe1)off=f[5];if(fac&&P[r]!==undefined)P[r]=f[4]<<8|f[5]}
     else if(r===3){const i=off&1?0:Math.round(900+120*Math.sin(t/9));d=[...w(5401),...w(i),...w(6200),...w(10000),...w(22),...w(0),...w(0x4444),0,0,...w(off?4096:0),0x1d,62,3&~off,16,3,...w(3098),...w(3030),...w(3031)]}
     else if(r===4)d=Array.from({length:16},(_,i)=>w(3368+[22,2,-1,5][i%4]+Math.round(Math.sin(t/7+i)))).flat();
     else if(r===5)d=JBD.ascii('DEMO-16S');
