@@ -169,12 +169,19 @@
     poll() { return this.lock(async () => { this.quiet = true; try { const b = parseBasic(await this.read(3)); b.cells = parseCells(await this.read(4)); return b; } finally { this.quiet = false; } }); }
     model() { return this.lock(async () => String.fromCharCode(...(await this.read(5)).filter(c => c > 31 && c < 127))); }
 
-    // Пароль настроек отправляется ДО входа в сервисный режим, один раз за попытку
+    // Сначала пробуем войти БЕЗ пароля — у большинства плат JBD пароля параметров нет.
+    // Пароль шлём только если плата отказала, и повторяем вход.
     async _enter(password) {
       this.pwRejected = false;
-      if (password) try { await this.writeReg(0x06, [6, ...ascii(password)]); } catch (e) { if (!e.status && !e.timeout) throw e; this.pwRejected = true; }
-      try { await this.writeReg(0x00, [0x56, 0x78]); } catch (e) {
-        if (e.status) throw Object.assign(new Error(password ? 'Плата не приняла этот пароль' : 'Плата закрыла настройки паролем'), { needPassword: true });
+      try { await this.writeReg(0x00, [0x56, 0x78]); return; }
+      catch (e) {
+        if (!e.status) throw e;
+        if (!password) throw Object.assign(new Error('Плата закрыла настройки (код 0x' + e.status.toString(16) + ')'), { needPassword: true, code: e.status });
+      }
+      try { await this.writeReg(0x06, [6, ...ascii(password)]); } catch (e) { if (!e.status && !e.timeout) throw e; this.pwRejected = true; }
+      try { await this.writeReg(0x00, [0x56, 0x78]); }
+      catch (e) {
+        if (e.status) throw Object.assign(new Error('Плата не приняла пароль (код 0x' + e.status.toString(16) + ')'), { needPassword: true, code: e.status });
         throw e;
       }
     }
