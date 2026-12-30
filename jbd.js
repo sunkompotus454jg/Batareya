@@ -111,7 +111,7 @@
   class Bms {
     constructor(write, log = () => {}) { this.write = write; this.log = log; this.buf = []; this.wait = null; this.chain = Promise.resolve(); }
     feed(bytes) {
-      const d = [...bytes]; this.log('<', hex(d));
+      const d = [...bytes]; this.log('<', hex(d), this.quiet);
       if (!this.buf.length && d[0] === 0xff && d[1] === 0xaa) {
         const len = d[3], sum = d.slice(2, 4 + len).reduce((a, b) => a + b, 0) & 255;
         if (d.length >= 5 + len && sum === d[4 + len]) this._got('auth' + d[2], 0, d.slice(4, 4 + len));
@@ -132,7 +132,7 @@
     _got(key, status, data) { if (this.wait && this.wait.key === key) { const w = this.wait; this.wait = null; clearTimeout(w.timer); w.ok({ status, data }); } }
     _send(key, bytes, ms) {
       return new Promise((ok, bad) => {
-        this.buf = []; this.log('>', hex(bytes));
+        this.buf = []; this.log('>', hex(bytes), this.quiet);
         const timer = setTimeout(() => { if (this.wait && this.wait.timer === timer) this.wait = null; bad(Object.assign(new Error('Плата не ответила'), { timeout: true })); }, ms);
         this.wait = { key, ok, timer };
         Promise.resolve(this.write(bytes)).catch(e => { clearTimeout(timer); this.wait = null; bad(e); });
@@ -166,14 +166,16 @@
       if (await this.auth(0x1d, scramble(APP_KEY2, mac, rnd)) !== 0) throw new Error('Пароль верный, но модуль не открыл доступ');
       await this.read(3);
     }
-    poll() { return this.lock(async () => { const b = parseBasic(await this.read(3)); b.cells = parseCells(await this.read(4)); return b; }); }
+    poll() { return this.lock(async () => { this.quiet = true; try { const b = parseBasic(await this.read(3)); b.cells = parseCells(await this.read(4)); return b; } finally { this.quiet = false; } }); }
     model() { return this.lock(async () => String.fromCharCode(...(await this.read(5)).filter(c => c > 31 && c < 127))); }
 
+    // Пароль настроек отправляется ДО входа в сервисный режим, один раз за попытку
     async _enter(password) {
-      const go = () => this.writeReg(0x00, [0x56, 0x78]);
-      try { await go(); } catch (e) {
-        if (e.timeout || !password) throw e;
-        await this.writeReg(0x06, [6, ...ascii(password)]); await go();
+      this.pwRejected = false;
+      if (password) try { await this.writeReg(0x06, [6, ...ascii(password)]); } catch (e) { if (!e.status && !e.timeout) throw e; this.pwRejected = true; }
+      try { await this.writeReg(0x00, [0x56, 0x78]); } catch (e) {
+        if (e.status) throw Object.assign(new Error(password ? 'Плата не приняла этот пароль' : 'Плата закрыла настройки паролем'), { needPassword: true });
+        throw e;
       }
     }
     async _reg16(reg) { const d = await this.read(reg); if (d.length < 2) throw new Error('Неполный ответ платы'); return u16(d, 0); }
@@ -183,8 +185,11 @@
         await this._enter(password);
         const raw = {};
         try {
+          let miss = 0;
           for (const reg of [FUNC, COUNT, ...FIELDS.map(x => x.r)]) {
-            try { raw[reg] = await this._reg16(reg); } catch (e) { if (!e.timeout && !e.status) throw e; }
+            if (miss >= 4 && miss === this._tried) break; // подряд ни одного ответа, дальше ждать незачем
+            this._tried = miss + Object.keys(raw).length + 1;
+            try { raw[reg] = await this._reg16(reg); } catch (e) { if (!e.timeout && !e.status) throw e; miss++; }
           }
         } finally { await this.writeReg(0x01, [0, 0]).catch(() => {}); }
         return raw;

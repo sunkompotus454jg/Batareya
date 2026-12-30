@@ -91,7 +91,10 @@ summary{min-height:44px;cursor:pointer;font-weight:600;display:flex;align-items:
     <p class="note">Работает, пока страница открыта и экран включён. Это сигнал для тебя, защиту самой платы он не меняет.</p>
   </section>
   <section class="soft"><h2>Настройки защиты платы</h2>
-    <div class="row"><button class="main" id="rd">Прочитать настройки</button><button id="ed" hidden>Изменить</button></div>
+    <form id="rf" novalidate><label for="ppw">Пароль настроек, 6 знаков (тот, что ты задал в JBD BMS)</label>
+    <input id="ppw" type="password" maxlength="6" autocomplete="off" autocapitalize="off" style="max-width:320px">
+    <div class="row"><label class="ck"><input type="checkbox" id="psh"> Показать</label><label class="ck"><input type="checkbox" id="prm"> Запомнить на этом телефоне</label></div>
+    <div class="row"><button class="main" id="rd">Прочитать настройки</button><button type="button" id="ed" hidden>Изменить</button></div></form>
     <p class="note" id="setmsg" role="status"></p>
     <form id="sf" novalidate><div class="set" id="set"></div>
     <div id="act" hidden><p class="note">Меняй только то, в чём уверен. Рамки рассчитаны на LiFePO4, ток нельзя поднять выше исходного.</p><div class="row"><button class="danger" id="wr">Проверить и записать</button><button type="button" id="cn">Отменить правки</button></div></div></form>
@@ -121,10 +124,11 @@ $('lim').innerHTML=LIM.map(l=>`<div><label for="l_${l[0]}">${l[1]}</label><input
 for(const[k]of LIM){$('l_'+k).value=lim[k];$('l_'+k).onchange=e=>{const v=e.target.valueAsNumber;if(isFinite(v)){lim[k]=v;store.set('lim',lim);if(last)alarms(last)}else e.target.value=lim[k]}}
 
 const say=(t='')=>{$('msg').hidden=!t;$('msg').firstElementChild.textContent=t};
-function log(dir,s){if(/^ff aa (18|1d|16)/.test(s)&&dir==='>')s='ff aa ** (вход, скрыто)';if(/^dd 5a 06/.test(s))s='dd 5a 06 ** (пароль, скрыто)';
-  logs.push(new Date().toLocaleTimeString('ru')+' '+dir+' '+s);if(logs.length>400)logs.shift();if($('log').closest('details').open)$('log').textContent=logs.join('\n')}
-$('log').closest('details').ontoggle=()=>$('log').textContent=logs.join('\n');
-$('cp').onclick=async()=>{try{await navigator.clipboard.writeText(logs.join('\n'));$('cp').textContent='Скопировано'}catch{$('cp').textContent='Не вышло, выдели текст вручную'}setTimeout(()=>$('cp').textContent='Скопировать журнал',2000)};
+let tail=[];const logText=()=>[...logs,'--- последние запросы состояния ---',...tail].join('\n');
+function log(dir,s,quiet){if(/^ff aa (18|1d|16)/.test(s)&&dir==='>')s='ff aa ** (вход, скрыто)';if(/^dd 5a 06/.test(s))s='dd 5a 06 ** (пароль, скрыто)';
+  const to=quiet?tail:logs;to.push(new Date().toLocaleTimeString('ru')+' '+dir+' '+s);if(to.length>(quiet?14:400))to.shift();if($('log').closest('details').open&&!quiet)$('log').textContent=logText()}
+$('log').closest('details').ontoggle=()=>$('log').textContent=logText();
+$('cp').onclick=async()=>{try{await navigator.clipboard.writeText(logText());$('cp').textContent='Скопировано'}catch{$('cp').textContent='Не вышло, выдели текст вручную'}setTimeout(()=>$('cp').textContent='Скопировать журнал',2000)};
 
 async function open(){
   const g=await dev.gatt.connect(),s=await g.getPrimaryService(0xff00),rx=await s.getCharacteristic(0xff01);tx=await s.getCharacteristic(0xff02);
@@ -237,15 +241,21 @@ function render(edit){
 }
 function resetParams(){raw=null;$('set').innerHTML='';$('setmsg').textContent='';for(const i of['ed','act','bk'])$(i).hidden=true}
 async function readParams(){
-  const p=await bms.params(secret?.pw);
-  if(JBD.empty(p)){resetParams();$('setmsg').textContent='Плата не отдала настройки. Это не значит, что в ней нули. Скопируй журнал внизу страницы, по нему видно причину.';return false}
+  const p=await bms.params(pass());
+  if(JBD.empty(p)){resetParams();$('setmsg').textContent=(bms.pwRejected?'Плата не приняла пароль. Проверь его и попробуй ещё раз.':pass()?'Пароль отправлен, но настройки плата не отдала.':'Плата не отдала настройки. Введи пароль выше и попробуй снова.')+' Если не выйдет, скопируй журнал внизу страницы.';return false}
   raw=p;devKey='orig.'+(demo?'demo':dev.id||dev.name);orig=demo?orig||p:store.get(devKey,null);
   if(!orig){orig=p;if(JBD.plausible(p,last.count))store.set(devKey,p)}
   render(false);return true;
 }
 const busy=on=>{for(const i of['rd','ed','wr','cn','bf','br','cb','db'])$(i).disabled=on};
-$('rd').onclick=async()=>{busy(true);$('setmsg').textContent='Читаю, это займёт несколько секунд…';
-  try{await readParams()}catch(e){resetParams();$('setmsg').textContent=e.message+'. Скопируй журнал внизу страницы, по нему видно причину.'}busy(false)};
+const pass=()=>$('ppw').value||secret?.pw||'';
+$('ppw').value=store.get('ppw','')||'';$('prm').checked=!!$('ppw').value;
+$('psh').onchange=()=>$('ppw').type=$('psh').checked?'text':'password';
+const keep=()=>store.set('ppw',$('prm').checked&&$('ppw').value?$('ppw').value:null);$('prm').onchange=keep;
+$('rf').onsubmit=async ev=>{ev.preventDefault();if($('rd').disabled)return;
+  if($('ppw').value&&!/^[\x20-\x7e]{6}$/.test($('ppw').value)){$('setmsg').textContent='Пароль должен быть ровно из 6 знаков: цифры или латинские буквы.';$('ppw').focus();return}
+  keep();busy(true);$('setmsg').textContent='Читаю, это займёт несколько секунд…';
+  try{await readParams()}catch(e){resetParams();$('setmsg').textContent=e.message+(e.needPassword?'. Введи пароль настроек и нажми ещё раз.':'. Скопируй журнал внизу страницы, по нему видно причину.');if(e.needPassword)$('ppw').focus()}busy(false)};
 $('ed').onclick=()=>{render(true);$('setmsg').textContent='Правки ещё не в плате. Сначала скачай копию исходных настроек.'};
 $('cn').onclick=()=>render(false);
 $('br').onclick=()=>{const o=JBD.values(orig);for(const x of usable)if(F(x.id)&&o[x.id]!==undefined){F(x.id).value=o[x.id];F(x.id).oninput()}for(const[b]of JBD.FLAGS)if($('b_'+b)&&orig[JBD.FUNC]!==undefined)$('b_'+b).checked=!!(orig[JBD.FUNC]>>b&1);$('setmsg').textContent='Исходные значения подставлены. Чтобы вернуть их в плату, нажми «Проверить и записать».'};
@@ -266,7 +276,7 @@ $('sf').onsubmit=async ev=>{
   const warn=(hit.includes('dsg')?'ВНИМАНИЕ: батарея сразу отключит нагрузку, дом обесточится! ':'')+(hit.includes('chg')?'Внимание: заряд сразу остановится. ':'')+'Не закрывай страницу до конца записи. Счётчики срабатываний защиты в плате обнулятся.';
   if(!await confirmBox('Записать в плату?',warn,'Записать',list))return;
   busy(true);$('setmsg').textContent='Записываю и проверяю…';$('setmsg').scrollIntoView({block:'center'});
-  try{await bms.saveParams(changes,raw,secret?.pw);await readParams();$('setmsg').textContent='Записано и проверено: плата вернула новые значения.'}
+  try{await bms.saveParams(changes,raw,pass());await readParams();$('setmsg').textContent='Записано и проверено: плата вернула новые значения.'}
   catch(e){let t=e.unsure?'Запись отправлена, но проверить её не удалось. Прочитай настройки ещё раз.':e.rolledBack?'Не записано: '+e.message+'. Прежние значения на месте.':'Запись прервалась: '+e.message+'. Прочитай настройки ещё раз и сверь их.';
     try{await readParams()}catch{resetParams()}$('setmsg').textContent=t}
   busy(false);$('setmsg').scrollIntoView({block:'center'});
