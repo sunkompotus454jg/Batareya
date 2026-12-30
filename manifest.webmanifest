@@ -1,0 +1,1 @@
+{"name":"Моя батарея","short_name":"Батарея","lang":"ru","start_url":"./","scope":"./","display":"standalone","background_color":"#007a4d","theme_color":"#007a4d","icons":[{"src":"icon.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
