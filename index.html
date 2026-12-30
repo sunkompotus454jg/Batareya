@@ -93,6 +93,8 @@ summary{min-height:44px;cursor:pointer;font-weight:600;display:flex;align-items:
   <section class="soft"><h2>Настройки защиты платы</h2>
     <form id="rf" novalidate><label for="ppw">Пароль настроек, 6 знаков (тот, что ты задал в JBD BMS)</label>
     <input id="ppw" type="password" maxlength="6" autocomplete="off" autocapitalize="off" style="max-width:320px">
+    <label for="pmac" style="margin-top:10px">MAC-адрес платы (нужен для пароля подключения)</label>
+    <input id="pmac" autocomplete="off" autocapitalize="characters" placeholder="A5:C2:37:…" style="max-width:320px">
     <div class="row"><label class="ck"><input type="checkbox" id="psh"> Показать</label><label class="ck"><input type="checkbox" id="prm"> Запомнить на этом телефоне</label></div>
     <div class="row"><button class="main" id="rd">Прочитать настройки</button><button type="button" id="ed" hidden>Изменить</button></div></form>
     <p class="note" id="setmsg" role="status"></p>
@@ -241,20 +243,23 @@ function render(edit){
 }
 function resetParams(){raw=null;$('set').innerHTML='';$('setmsg').textContent='';for(const i of['ed','act','bk'])$(i).hidden=true}
 async function readParams(){
-  const p=await bms.params(pass());
-  if(JBD.empty(p)){resetParams();$('setmsg').textContent=(bms.pwRejected?'Плата не приняла пароль. Проверь его и попробуй ещё раз.':pass()?'Пароль отправлен, но настройки плата не отдала.':'Плата не отдала настройки. Введи пароль выше и попробуй снова.')+' Если не выйдет, скопируй журнал внизу страницы.';return false}
+  const p=await bms.params(pass(),pmac());
+  if(JBD.empty(p)){resetParams();$('setmsg').textContent=(bms.pwRejected?'Плата не приняла пароль параметров. Если ставил пароль подключения, впиши ещё и MAC-адрес выше.':!pmac()&&pass()?'Если это пароль подключения к Bluetooth, впиши ещё MAC-адрес платы выше.':pass()?'Пароль отправлен, но настройки плата не отдала.':'Плата не отдала настройки. Введи пароль выше и попробуй снова.')+' Если не выйдет, скопируй журнал внизу страницы.';return false}
   raw=p;devKey='orig.'+(demo?'demo':dev.id||dev.name);orig=demo?orig||p:store.get(devKey,null);
   if(!orig){orig=p;if(JBD.plausible(p,last.count))store.set(devKey,p)}
   render(false);return true;
 }
 const busy=on=>{for(const i of['rd','ed','wr','cn','bf','br','cb','db'])$(i).disabled=on};
 const pass=()=>$('ppw').value||secret?.pw||'';
+const pmac=()=>JBD.parseMac($('pmac').value||secret?.mac||store.get('mac','')||'');
+$('pmac').value=store.get('mac','')||secret?.mac||'';
 $('ppw').value=store.get('ppw','')||'';$('prm').checked=!!$('ppw').value;
-$('psh').onchange=()=>$('ppw').type=$('psh').checked?'text':'password';
+$('psh').onchange=()=>$('ppw').type=$('psh').checked?'text':'password';$('pmac').type=$('psh').checked?'text':'text';
 const keep=()=>store.set('ppw',$('prm').checked&&$('ppw').value?$('ppw').value:null);$('prm').onchange=keep;
 $('rf').onsubmit=async ev=>{ev.preventDefault();if($('rd').disabled)return;
   if($('ppw').value&&!/^[\x20-\x7e]{6}$/.test($('ppw').value)){$('setmsg').textContent='Пароль должен быть ровно из 6 знаков: цифры или латинские буквы.';$('ppw').focus();return}
-  keep();busy(true);$('setmsg').textContent='Читаю, это займёт несколько секунд…';
+  if($('pmac').value&&!pmac()){$('setmsg').textContent='MAC-адрес должен быть из 12 знаков: цифры и буквы A–F.';$('pmac').focus();return}
+  if($('pmac').value)store.set('mac',$('pmac').value);keep();busy(true);$('setmsg').textContent='Читаю, это займёт несколько секунд…';
   try{await readParams()}catch(e){resetParams();$('setmsg').textContent=e.message+(e.needPassword?'. Введи пароль настроек и нажми ещё раз.':'. Скопируй журнал внизу страницы, по нему видно причину.');if(e.needPassword)$('ppw').focus()}busy(false)};
 $('ed').onclick=()=>{render(true);$('setmsg').textContent='Правки ещё не в плате. Сначала скачай копию исходных настроек.'};
 $('cn').onclick=()=>render(false);
@@ -276,7 +281,7 @@ $('sf').onsubmit=async ev=>{
   const warn=(hit.includes('dsg')?'ВНИМАНИЕ: батарея сразу отключит нагрузку, дом обесточится! ':'')+(hit.includes('chg')?'Внимание: заряд сразу остановится. ':'')+'Не закрывай страницу до конца записи. Счётчики срабатываний защиты в плате обнулятся.';
   if(!await confirmBox('Записать в плату?',warn,'Записать',list))return;
   busy(true);$('setmsg').textContent='Записываю и проверяю…';$('setmsg').scrollIntoView({block:'center'});
-  try{await bms.saveParams(changes,raw,pass());await readParams();$('setmsg').textContent='Записано и проверено: плата вернула новые значения.'}
+  try{await bms.saveParams(changes,raw,pass(),pmac());await readParams();$('setmsg').textContent='Записано и проверено: плата вернула новые значения.'}
   catch(e){let t=e.unsure?'Запись отправлена, но проверить её не удалось. Прочитай настройки ещё раз.':e.rolledBack?'Не записано: '+e.message+'. Прежние значения на месте.':'Запись прервалась: '+e.message+'. Прочитай настройки ещё раз и сверь их.';
     try{await readParams()}catch{resetParams()}$('setmsg').textContent=t}
   busy(false);$('setmsg').scrollIntoView({block:'center'});

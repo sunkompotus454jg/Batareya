@@ -178,10 +178,23 @@
         throw e;
       }
     }
+    async _unlock(password, mac) {
+      if (!mac) return 'no-mac';
+      let r;
+      try { r = await this.auth(0x15, ascii('000000')); } catch (e) { if (e.timeout) return 'no-auth'; throw e; }
+      if (r === 2) return 'open';                 // у модуля нет пароля подключения
+      if (r !== 0) throw new Error('Модуль не принял приложение (код ' + r + ')');
+      let rnd = await this.auth(0x17);
+      if (await this.auth(0x18, scramble(ascii(password), mac, rnd)) !== 0) throw Object.assign(new Error('Модуль не принял пароль подключения'), { denied: true });
+      rnd = await this.auth(0x17);
+      if (await this.auth(0x1d, scramble(APP_KEY2, mac, rnd)) !== 0) throw new Error('Пароль верный, но модуль не открыл доступ');
+      return 'unlocked';
+    }
     async _reg16(reg) { const d = await this.read(reg); if (d.length < 2) throw new Error('Неполный ответ платы'); return u16(d, 0); }
     // Чтение: выход из сервисного режима БЕЗ сохранения (00 00)
-    params(password) {
+    params(password, mac) {
       return this.lock(async () => {
+        if (mac) await this._unlock(password, mac).catch(e => { if (e.denied) throw e; });
         await this._enter(password);
         const raw = {};
         try {
@@ -197,9 +210,10 @@
     }
     // Запись: сверяем старое, пишем, перечитываем, сохраняем (28 28), перечитываем ещё раз.
     // При сбое до сохранения возвращаем прежние значения и выходим без сохранения.
-    saveParams(changes, before, password) {
+    saveParams(changes, before, password, mac) {
       const regs = Object.keys(changes).map(Number);
       return this.lock(async () => {
+        if (mac) await this._unlock(password, mac).catch(e => { if (e.denied) throw e; });
         await this._enter(password);
         const done = [];
         try {
